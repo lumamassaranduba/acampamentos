@@ -127,17 +127,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         exit;
     }
 
-    // LÍDERES
+    // LÍDERES (Usa apenas membros já cadastrados na Equipe Geral desta edição — sem duplicar em pessoas)
     if ($acao === 'adicionar_lider') {
         $equipe_id = intval($_POST['equipe_id'] ?? 0);
         $cargo     = trim($_POST['cargo'] ?? 'Confidente');
         $nome      = trim($_POST['nome'] ?? '');
 
         if ($equipe_id > 0 && !empty($nome)) {
-            $stmt_p = $conn->prepare("INSERT INTO pessoas (nome) VALUES (?) ON DUPLICATE KEY UPDATE id=id");
-            $stmt_p->bind_param("s", $nome);
-            $stmt_p->execute();
-
             $stmt_lid = $conn->prepare("INSERT INTO equipes_lideres (equipe_id, cargo, nome) VALUES (?, ?, ?)");
             if ($stmt_lid) {
                 $stmt_lid->bind_param("iss", $equipe_id, $cargo, $nome);
@@ -154,10 +150,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $nome     = trim($_POST['nome'] ?? '');
 
         if ($lider_id > 0 && !empty($nome)) {
-            $stmt_p = $conn->prepare("INSERT INTO pessoas (nome) VALUES (?) ON DUPLICATE KEY UPDATE id=id");
-            $stmt_p->bind_param("s", $nome);
-            $stmt_p->execute();
-
             $stmt_u = $conn->prepare("UPDATE equipes_lideres SET cargo = ?, nome = ? WHERE id = ?");
             $stmt_u->bind_param("ssi", $cargo, $nome, $lider_id);
             $stmt_u->execute();
@@ -284,7 +276,7 @@ if ($res_tc) {
     $todos_campistas = $res_tc->fetch_all(MYSQLI_ASSOC);
 }
 
-// 7. Busca histórico unificado para Autocomplete
+// 7. Busca histórico unificado para Autocomplete de Campistas
 $res_hist = $conn->query("
     SELECT DISTINCT nome, telefone FROM (
         SELECT nome, telefone FROM pessoas
@@ -297,6 +289,17 @@ $res_hist = $conn->query("
     ORDER BY nome ASC
 ");
 $pessoas_historico = $res_hist ? $res_hist->fetch_all(MYSQLI_ASSOC) : [];
+
+// 8. Busca membros da Equipe Geral desta edição para Autocomplete em tempo real de Líderes/Confidentes
+$stmt_eq_geral = $conn->prepare("
+    SELECT DISTINCT nome, telefone 
+    FROM equipe_geral 
+    WHERE edicao_id = ? AND nome IS NOT NULL AND nome != '' 
+    ORDER BY nome ASC
+");
+$stmt_eq_geral->bind_param("i", $edicao_id);
+$stmt_eq_geral->execute();
+$membros_equipe_geral = $stmt_eq_geral->get_result()->fetch_all(MYSQLI_ASSOC);
 ?>
 <!DOCTYPE html>
 <html lang="pt-br">
@@ -326,7 +329,6 @@ $pessoas_historico = $res_hist ? $res_hist->fetch_all(MYSQLI_ASSOC) : [];
 
         body { font-family: 'Outfit', -apple-system, BlinkMacSystemFont, sans-serif; background-color: var(--bg-main); color: var(--text-primary); margin: 0; padding: 0; }
         
-        /* Top Navbar Padronizada */
         .top-navbar {
             background-color: var(--navy-dark);
             border-bottom: 2px solid var(--gold-primary);
@@ -337,9 +339,7 @@ $pessoas_historico = $res_hist ? $res_hist->fetch_all(MYSQLI_ASSOC) : [];
             box-shadow: 0 4px 20px rgba(10, 25, 47, 0.15);
         }
 
-        .user-brand-block {
-            min-width: 0;
-        }
+        .user-brand-block { min-width: 0; }
 
         .brand-icon {
             width: 42px;
@@ -381,7 +381,6 @@ $pessoas_historico = $res_hist ? $res_hist->fetch_all(MYSQLI_ASSOC) : [];
             color: #ffffff;
         }
 
-        /* Botões na Paleta */
         .btn-gold {
             background-color: var(--gold-primary);
             color: #ffffff;
@@ -428,7 +427,6 @@ $pessoas_historico = $res_hist ? $res_hist->fetch_all(MYSQLI_ASSOC) : [];
 
         .main-content { padding: 32px 48px; width: 100%; max-width: 1400px; margin: 0 auto; box-sizing: border-box; }
 
-        /* Cabeçalho da Página Responsivo */
         .page-header-card {
             background: #ffffff;
             border: 1px solid var(--border-color);
@@ -438,18 +436,8 @@ $pessoas_historico = $res_hist ? $res_hist->fetch_all(MYSQLI_ASSOC) : [];
             box-shadow: 0 4px 16px rgba(10, 25, 47, 0.04);
         }
 
-        .header-actions-grid {
-            display: flex;
-            align-items: center;
-            gap: 8px;
-        }
-
-        .header-actions-grid .btn {
-            white-space: nowrap;
-            justify-content: center;
-            padding-top: 8px;
-            padding-bottom: 8px;
-        }
+        .header-actions-grid { display: flex; align-items: center; gap: 8px; }
+        .header-actions-grid .btn { white-space: nowrap; justify-content: center; padding-top: 8px; padding-bottom: 8px; }
 
         .equipe-card { background: #ffffff; border: 1.5px solid #000000; border-radius: 0px; padding: 0; margin-bottom: 24px; box-shadow: 0 4px 12px rgba(0,0,0,0.05); }
         .equipe-header { padding: 8px 12px; font-weight: 800; font-size: 0.95rem; color: #000000; text-transform: uppercase; border-bottom: 1.5px solid #000000; display: flex; justify-content: space-between; align-items: center; gap: 10px; }
@@ -462,7 +450,6 @@ $pessoas_historico = $res_hist ? $res_hist->fetch_all(MYSQLI_ASSOC) : [];
         .campistas-section-title { text-align: center; font-weight: 800; font-size: 0.85rem; letter-spacing: 1px; padding: 8px 0; color: #000000; text-transform: uppercase; border-top: 1.5px solid #000000; border-bottom: 1.5px solid #000000; }
         .table-campistas td.num-col { width: 45px; text-align: center; font-weight: 700; border-right: 1px solid #000000; }
 
-        /* Estilo para arrastar campistas */
         .table-campistas tbody tr.campista-row { cursor: grab; }
         .table-campistas tbody tr.campista-row:active { cursor: grabbing; background-color: #f1f5f9; }
 
@@ -474,13 +461,51 @@ $pessoas_historico = $res_hist ? $res_hist->fetch_all(MYSQLI_ASSOC) : [];
         .ts-dropdown { border-radius: 12px !important; border: 1px solid #e2e8f0 !important; box-shadow: 0 10px 25px rgba(0,0,0,0.1) !important; margin-top: 4px !important; }
         .ts-dropdown .option { padding: 10px 14px !important; font-size: 0.95rem !important; }
 
+        /* Autocomplete instantâneo de Líderes/Confidentes */
+        .autocomplete-wrapper { position: relative; }
+        .autocomplete-list {
+            position: absolute;
+            top: calc(100% + 4px);
+            left: 0;
+            right: 0;
+            background: #ffffff;
+            border: 1.5px solid var(--navy-dark);
+            border-radius: 12px;
+            max-height: 210px;
+            overflow-y: auto;
+            z-index: 2000;
+            box-shadow: 0 12px 28px rgba(10, 25, 47, 0.18);
+            display: none;
+        }
+        .autocomplete-item {
+            padding: 10px 14px;
+            cursor: pointer;
+            border-bottom: 1px solid #f1f5f9;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            font-size: 0.93rem;
+            transition: background-color 0.15s ease;
+        }
+        .autocomplete-item:last-child { border-bottom: none; }
+        .autocomplete-item:hover, .autocomplete-item.active {
+            background-color: #FEF9EC;
+            color: var(--navy-dark);
+            font-weight: 600;
+        }
+        .autocomplete-empty {
+            padding: 10px 14px;
+            font-size: 0.85rem;
+            color: #dc2626;
+            background-color: #fef2f2;
+        }
+
         .modal-header-custom {
             background-color: var(--navy-dark);
             color: #ffffff;
             border-bottom: 2px solid var(--gold-primary);
         }
 
-        /* Ícone simples de voltar */
         .btn-only-arrow {
             color: #475569;
             text-decoration: none;
@@ -500,18 +525,9 @@ $pessoas_historico = $res_hist ? $res_hist->fetch_all(MYSQLI_ASSOC) : [];
             background-color: #E2E8F0;
         }
 
-        /* AJUSTES ESPECÍFICOS PARA CELULAR */
         @media (max-width: 767.98px) {
-            .main-content {
-                padding: 16px;
-            }
-
-            .page-header-card {
-                padding: 16px;
-                border-radius: 18px;
-                margin-bottom: 20px;
-            }
-
+            .main-content { padding: 16px; }
+            .page-header-card { padding: 16px; border-radius: 18px; margin-bottom: 20px; }
             .header-actions-grid {
                 display: grid;
                 grid-template-columns: 1fr 1fr;
@@ -520,32 +536,10 @@ $pessoas_historico = $res_hist ? $res_hist->fetch_all(MYSQLI_ASSOC) : [];
                 padding-top: 12px;
                 border-top: 1px solid #F1F5F9;
             }
-
-            .header-actions-grid .btn-nova-equipe {
-                grid-column: span 2;
-                padding-top: 10px;
-                padding-bottom: 10px;
-            }
-
-            /* Evita que o nome da equipe seja cortado em "CO..." no celular */
-            .equipe-header {
-                flex-direction: column;
-                align-items: flex-start;
-                gap: 8px;
-                padding: 10px 12px;
-            }
-
-            .equipe-header-btns {
-                width: 100%;
-                justify-content: flex-end;
-                border-top: 1px solid rgba(0, 0, 0, 0.15);
-                padding-top: 6px;
-            }
-
-            /* Mantém ícones de editar/excluir visíveis no toque (mobile não tem hover) */
-            .item-row-actions {
-                display: inline-flex;
-            }
+            .header-actions-grid .btn-nova-equipe { grid-column: span 2; padding-top: 10px; padding-bottom: 10px; }
+            .equipe-header { flex-direction: column; align-items: flex-start; gap: 8px; padding: 10px 12px; }
+            .equipe-header-btns { width: 100%; justify-content: flex-end; border-top: 1px solid rgba(0, 0, 0, 0.15); padding-top: 6px; }
+            .item-row-actions { display: inline-flex; }
         }
 
         @media print {
@@ -654,7 +648,7 @@ $pessoas_historico = $res_hist ? $res_hist->fetch_all(MYSQLI_ASSOC) : [];
 
                     <div class="campistas-section-title">CAMPISTAS</div>
 
-                    <!-- CAMPISTAS (SUPORTE A DRAG & DROP ENTRE EQUIPES) -->
+                    <!-- CAMPISTAS -->
                     <table class="table-campistas">
                         <tbody class="sortable-campistas" data-equipe-id="<?= $equipe['id'] ?>">
                             <?php 
@@ -687,13 +681,13 @@ $pessoas_historico = $res_hist ? $res_hist->fetch_all(MYSQLI_ASSOC) : [];
 
 </main>
 
-<!-- MODAIS DE LÍDERES E CAMPISTAS -->
+<!-- MODAL EDITAR LÍDER (COM AUTOCOMPLETE EM TEMPO REAL DA EQUIPE GERAL) -->
 <div class="modal fade no-print" id="modalEditarLider" tabindex="-1" aria-hidden="true">
     <div class="modal-dialog modal-dialog-centered">
-        <form method="POST" class="modal-content border-0 rounded-4 overflow-hidden shadow">
+        <form method="POST" id="formEditarLider" class="modal-content border-0 rounded-4 shadow" style="overflow: visible;">
             <input type="hidden" name="acao" value="editar_lider">
             <input type="hidden" name="lider_id" id="edt_lider_id" value="">
-            <div class="modal-header modal-header-custom">
+            <div class="modal-header modal-header-custom rounded-top-4">
                 <h5 class="modal-title fw-bold">Editar Líder</h5>
                 <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
             </div>
@@ -702,12 +696,18 @@ $pessoas_historico = $res_hist ? $res_hist->fetch_all(MYSQLI_ASSOC) : [];
                     <label class="form-label fw-bold small">Nomeação</label>
                     <input type="text" name="cargo" id="edt_lider_cargo" class="form-control" required>
                 </div>
-                <div class="mb-3">
-                    <label class="form-label fw-bold small">Nome do Líder</label>
-                    <input type="text" name="nome" id="edt_lider_nome" class="form-control" required>
+                <div class="mb-2">
+                    <label class="form-label fw-bold small">Nome do Líder (Equipe Geral)</label>
+                    <div class="autocomplete-wrapper">
+                        <input type="text" name="nome" id="edt_lider_nome" class="form-control" placeholder="Comece a digitar o nome..." autocomplete="off" required>
+                        <div id="lista_edt_lider" class="autocomplete-list"></div>
+                    </div>
+                    <small id="erro_edt_lider" class="text-danger d-none mt-1 d-block fw-semibold">
+                        <i class="bi bi-exclamation-circle"></i> Selecione um nome da lista da Equipe Geral.
+                    </small>
                 </div>
             </div>
-            <div class="modal-footer bg-light border-top">
+            <div class="modal-footer bg-light border-top rounded-bottom-4">
                 <button type="button" class="btn btn-outline-secondary rounded-3" data-bs-dismiss="modal">Cancelar</button>
                 <button type="submit" class="btn btn-gold rounded-3 px-4">Atualizar</button>
             </div>
@@ -715,6 +715,7 @@ $pessoas_historico = $res_hist ? $res_hist->fetch_all(MYSQLI_ASSOC) : [];
     </div>
 </div>
 
+<!-- MODAL EXCLUIR LÍDER -->
 <div class="modal fade no-print" id="modalExcluirLider" tabindex="-1" aria-hidden="true">
     <div class="modal-dialog modal-dialog-centered">
         <form method="POST" class="modal-content border-0 rounded-4 overflow-hidden shadow">
@@ -735,6 +736,7 @@ $pessoas_historico = $res_hist ? $res_hist->fetch_all(MYSQLI_ASSOC) : [];
     </div>
 </div>
 
+<!-- MODAL EDITAR CAMPISTA -->
 <div class="modal fade no-print" id="modalEditarCampista" tabindex="-1" aria-hidden="true">
     <div class="modal-dialog modal-dialog-centered">
         <form method="POST" class="modal-content border-0 rounded-4 overflow-hidden shadow">
@@ -758,6 +760,7 @@ $pessoas_historico = $res_hist ? $res_hist->fetch_all(MYSQLI_ASSOC) : [];
     </div>
 </div>
 
+<!-- MODAL EXCLUIR CAMPISTA -->
 <div class="modal fade no-print" id="modalExcluirCampista" tabindex="-1" aria-hidden="true">
     <div class="modal-dialog modal-dialog-centered">
         <form method="POST" class="modal-content border-0 rounded-4 overflow-hidden shadow">
@@ -778,6 +781,7 @@ $pessoas_historico = $res_hist ? $res_hist->fetch_all(MYSQLI_ASSOC) : [];
     </div>
 </div>
 
+<!-- MODAL ADICIONAR CAMPISTA -->
 <div class="modal fade no-print" id="modalAdicionarCampista" tabindex="-1" aria-hidden="true">
     <div class="modal-dialog modal-dialog-centered">
         <form method="POST" class="modal-content border-0 rounded-4 overflow-hidden shadow">
@@ -812,6 +816,7 @@ $pessoas_historico = $res_hist ? $res_hist->fetch_all(MYSQLI_ASSOC) : [];
     </div>
 </div>
 
+<!-- MODAL EDITAR EQUIPE -->
 <div class="modal fade no-print" id="modalEditarEquipe" tabindex="-1" aria-hidden="true">
     <div class="modal-dialog modal-dialog-centered">
         <form method="POST" class="modal-content border-0 rounded-4 overflow-hidden shadow">
@@ -839,6 +844,7 @@ $pessoas_historico = $res_hist ? $res_hist->fetch_all(MYSQLI_ASSOC) : [];
     </div>
 </div>
 
+<!-- MODAL EXCLUIR EQUIPE -->
 <div class="modal fade no-print" id="modalExcluirEquipe" tabindex="-1" aria-hidden="true">
     <div class="modal-dialog modal-dialog-centered">
         <form method="POST" class="modal-content border-0 rounded-4 overflow-hidden shadow">
@@ -859,6 +865,7 @@ $pessoas_historico = $res_hist ? $res_hist->fetch_all(MYSQLI_ASSOC) : [];
     </div>
 </div>
 
+<!-- MODAL CRIAR EQUIPE -->
 <div class="modal fade no-print" id="modalCriarEquipe" tabindex="-1" aria-hidden="true">
     <div class="modal-dialog modal-dialog-centered">
         <form method="POST" class="modal-content border-0 rounded-4 overflow-hidden shadow">
@@ -885,12 +892,13 @@ $pessoas_historico = $res_hist ? $res_hist->fetch_all(MYSQLI_ASSOC) : [];
     </div>
 </div>
 
+<!-- MODAL ADICIONAR LÍDER (COM AUTOCOMPLETE EM TEMPO REAL DA EQUIPE GERAL) -->
 <div class="modal fade no-print" id="modalAdicionarLider" tabindex="-1" aria-hidden="true">
     <div class="modal-dialog modal-dialog-centered">
-        <form method="POST" class="modal-content border-0 rounded-4 overflow-hidden shadow">
+        <form method="POST" id="formAdicionarLider" class="modal-content border-0 rounded-4 shadow" style="overflow: visible;">
             <input type="hidden" name="acao" value="adicionar_lider">
             <input type="hidden" name="equipe_id" id="lider_equipe_id" value="">
-            <div class="modal-header modal-header-custom">
+            <div class="modal-header modal-header-custom rounded-top-4">
                 <h5 class="modal-title fw-bold">Adicionar Líder</h5>
                 <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
             </div>
@@ -899,12 +907,18 @@ $pessoas_historico = $res_hist ? $res_hist->fetch_all(MYSQLI_ASSOC) : [];
                     <label class="form-label fw-bold small">Cargo / Nomeação</label>
                     <input type="text" name="cargo" class="form-control" value="Confidente" required>
                 </div>
-                <div class="mb-3">
-                    <label class="form-label fw-bold small">Nome do Líder</label>
-                    <input type="text" name="nome" class="form-control" required>
+                <div class="mb-2">
+                    <label class="form-label fw-bold small">Nome do Líder (Equipe Geral)</label>
+                    <div class="autocomplete-wrapper">
+                        <input type="text" name="nome" id="add_lider_nome" class="form-control" placeholder="Comece a digitar o nome..." autocomplete="off" required>
+                        <div id="lista_add_lider" class="autocomplete-list"></div>
+                    </div>
+                    <small id="erro_add_lider" class="text-danger d-none mt-1 d-block fw-semibold">
+                        <i class="bi bi-exclamation-circle"></i> Selecione um nome válido da Equipe Geral na lista acima.
+                    </small>
                 </div>
             </div>
-            <div class="modal-footer bg-light border-top">
+            <div class="modal-footer bg-light border-top rounded-bottom-4">
                 <button type="button" class="btn btn-outline-secondary rounded-3" data-bs-dismiss="modal">Cancelar</button>
                 <button type="submit" class="btn btn-gold rounded-3 px-4">Salvar Líder</button>
             </div>
@@ -974,7 +988,77 @@ $pessoas_historico = $res_hist ? $res_hist->fetch_all(MYSQLI_ASSOC) : [];
 <script src="https://cdn.jsdelivr.net/npm/sortablejs@1.15.0/Sortable.min.js"></script>
 
 <script>
+    // Lista em memória com todos os membros da Equipe Geral desta edição
+    const membrosEquipeGeral = <?= json_encode($membros_equipe_geral, JSON_UNESCAPED_UNICODE) ?>;
+
     let tomSelectCampista = null;
+
+    // Função de Autocomplete instantâneo enquanto digita
+    function configurarAutocompleteLider(inputId, listId, formId, erroId) {
+        const inputEl = document.getElementById(inputId);
+        const listEl  = document.getElementById(listId);
+        const formEl  = document.getElementById(formId);
+        const erroEl  = document.getElementById(erroId);
+
+        if (!inputEl || !listEl) return;
+
+        function normalizar(texto) {
+            return texto.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().trim();
+        }
+
+        function renderizarLista(filtroTexto) {
+            const termo = normalizar(filtroTexto);
+            const filtrados = membrosEquipeGeral.filter(m => normalizar(m.nome).includes(termo));
+
+            listEl.innerHTML = '';
+            if (filtrados.length === 0) {
+                listEl.innerHTML = '<div class="autocomplete-empty"><i class="bi bi-person-x me-1"></i> Nenhum membro encontrado na Equipe Geral desta edição.</div>';
+            } else {
+                filtrados.forEach(m => {
+                    const item = document.createElement('div');
+                    item.className = 'autocomplete-item';
+                    const telHtml = m.telefone ? `<small class="text-muted">${m.telefone}</small>` : '';
+                    item.innerHTML = `<span>${m.nome}</span>${telHtml}`;
+                    item.addEventListener('mousedown', function (e) {
+                        e.preventDefault();
+                        inputEl.value = m.nome;
+                        listEl.style.display = 'none';
+                        if (erroEl) erroEl.classList.add('d-none');
+                    });
+                    listEl.appendChild(item);
+                });
+            }
+            listEl.style.display = 'block';
+        }
+
+        inputEl.addEventListener('input', function () {
+            if (erroEl) erroEl.classList.add('d-none');
+            renderizarLista(this.value);
+        });
+
+        inputEl.addEventListener('focus', function () {
+            renderizarLista(this.value);
+        });
+
+        inputEl.addEventListener('blur', function () {
+            setTimeout(() => { listEl.style.display = 'none'; }, 150);
+        });
+
+        // Bloqueia o envio se o nome digitado não existir exatamente na Equipe Geral
+        if (formEl) {
+            formEl.addEventListener('submit', function (e) {
+                const valorDigitado = inputEl.value.trim();
+                const existeNaEquipeGeral = membrosEquipeGeral.some(
+                    m => m.nome.trim().toLowerCase() === valorDigitado.toLowerCase()
+                );
+                if (!existeNaEquipeGeral) {
+                    e.preventDefault();
+                    if (erroEl) erroEl.classList.remove('d-none');
+                    inputEl.focus();
+                }
+            });
+        }
+    }
 
     document.addEventListener("DOMContentLoaded", function () {
         tomSelectCampista = new TomSelect("#select-campista-historico", {
@@ -983,6 +1067,10 @@ $pessoas_historico = $res_hist ? $res_hist->fetch_all(MYSQLI_ASSOC) : [];
             maxItems: 1,
             sortField: { field: "text", direction: "asc" }
         });
+
+        // Ativa a busca instantânea nos modais de Adicionar e Editar Líder
+        configurarAutocompleteLider('add_lider_nome', 'lista_add_lider', 'formAdicionarLider', 'erro_add_lider');
+        configurarAutocompleteLider('edt_lider_nome', 'lista_edt_lider', 'formEditarLider', 'erro_edt_lider');
 
         // Configura Drag & Drop para mover campistas entre tabelas de equipes com RELOAD AUTOMÁTICO
         const listasCampistas = document.querySelectorAll('.sortable-campistas');
@@ -1021,13 +1109,21 @@ $pessoas_historico = $res_hist ? $res_hist->fetch_all(MYSQLI_ASSOC) : [];
 
     function abrirModalLider(equipeId) {
         document.getElementById('lider_equipe_id').value = equipeId;
+        const inp = document.getElementById('add_lider_nome');
+        inp.value = '';
+        document.getElementById('lista_add_lider').style.display = 'none';
+        document.getElementById('erro_add_lider').classList.add('d-none');
         new bootstrap.Modal(document.getElementById('modalAdicionarLider')).show();
+        setTimeout(() => inp.focus(), 300);
     }
 
     function abrirModalEditarLider(id, cargo, nome) {
         document.getElementById('edt_lider_id').value = id;
         document.getElementById('edt_lider_cargo').value = cargo;
-        document.getElementById('edt_lider_nome').value = nome;
+        const inp = document.getElementById('edt_lider_nome');
+        inp.value = nome;
+        document.getElementById('lista_edt_lider').style.display = 'none';
+        document.getElementById('erro_edt_lider').classList.add('d-none');
         new bootstrap.Modal(document.getElementById('modalEditarLider')).show();
     }
 
